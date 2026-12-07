@@ -691,6 +691,12 @@ pub enum Commands {
         /// producers whose junctions aren't engine nodes (#524).
         #[arg(long)]
         segments: Option<PathBuf>,
+
+        /// Optional node table output (id, lat, lon): every OSM node id the
+        /// engine can emit in a route or flow row (the segment chain ids
+        /// and the NBG endpoints), at the position the container holds.
+        #[arg(long)]
+        nodes: Option<PathBuf>,
     },
 
     /// Issue #146: empirical sharing analysis between mode pairs in a
@@ -2097,7 +2103,8 @@ impl Cli {
                 path,
                 out,
                 segments,
-            } => crate::pack::export_edges(&path, &out, segments.as_deref()),
+                nodes,
+            } => crate::pack::export_edges(&path, &out, segments.as_deref(), nodes.as_deref()),
             Commands::TopologyDiff { path, modes } => {
                 crate::pack::topology_diff(&path, modes.as_deref())
             }

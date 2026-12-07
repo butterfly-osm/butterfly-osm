@@ -2178,7 +2178,12 @@ impl EdgeVertices {
 /// Columns: u_osm, v_osm (endpoint OSM node ids), way_id (the OSM way the
 /// edge was emitted from), length_m. File metadata carries the container
 /// identity so consumers can detect artifact drift.
-pub fn export_edges(path: &Path, out: &Path, segments_out: Option<&Path>) -> Result<()> {
+pub fn export_edges(
+    path: &Path,
+    out: &Path,
+    segments_out: Option<&Path>,
+    nodes_out: Option<&Path>,
+) -> Result<()> {
     use crate::formats::nbg_geo::NbgGeoFile;
     use crate::formats::nbg_node_map::NbgNodeMapFile;
     use arrow::array::{Float64Array, Int64Array};
@@ -2218,12 +2223,16 @@ pub fn export_edges(path: &Path, out: &Path, segments_out: Option<&Path>) -> Res
         Vec::with_capacity(n),
     );
     let mut skipped = 0usize;
+    // Per NBG edge, its endpoints' OSM ids (None = unmapped, skipped above).
+    let mut ends: Vec<Option<(i64, i64)>> = Vec::with_capacity(n);
     for e in &geo.edges {
         let (ui, vi) = (e.u_node as usize, e.v_node as usize);
         if ui >= to_osm.len() || vi >= to_osm.len() {
             skipped += 1;
+            ends.push(None);
             continue;
         }
+        ends.push(Some((to_osm[ui], to_osm[vi])));
         u.push(to_osm[ui]);
         v.push(to_osm[vi]);
         w.push(e.first_osm_way_id);
@@ -2271,7 +2280,10 @@ pub fn export_edges(path: &Path, out: &Path, segments_out: Option<&Path>) -> Res
     // engine NODES for only ~27% of them — but every one of them exists in
     // the per-edge OSM id chains (1:1 with polyline vertices), so producers
     // resolve paths at SEGMENT level and aggregate back to engine edges.
-    if let Some(seg_out) = segments_out {
+    if segments_out.is_none() && nodes_out.is_none() {
+        return Ok(());
+    }
+    {
         use crate::formats::edge_osm::{EdgeOsmIdsFile, EdgeOsmOffsetsFile};
         // Polyline vertices. Prefer the flat sections (#155): they hold
         // the same blob `nbg.geo` used to carry, and in a lean container
@@ -2294,6 +2306,30 @@ pub fn export_edges(path: &Path, out: &Path, segments_out: Option<&Path>) -> Res
             off.offsets.len().saturating_sub(1),
             geo.edges.len()
         );
+        // The node table: every OSM node id the engine can emit (the
+        // per-segment chain ids `edges_flow` expands to, and the NBG
+        // endpoints of the fallback rows), with the position the engine
+        // itself holds for it. A consumer locates any edge the router
+        // returns without a second, differently-dated OSM table.
+        if let Some(nodes_out) = nodes_out {
+            let chains = ids.ids.as_slice();
+            let offs = off.offsets.as_slice();
+            let t = node_table(
+                &ends,
+                |ei| &chains[offs[ei] as usize..offs[ei + 1] as usize],
+                |ei| vertices.edge(ei),
+            );
+            write_node_table(&t, nodes_out, path)?;
+            println!(
+                "exported {} nodes ({} conflicting positions, first kept) -> {}",
+                t.id.len(),
+                t.conflicts,
+                nodes_out.display()
+            );
+        }
+        let Some(seg_out) = segments_out else {
+            return Ok(());
+        };
         let hav = |la1: f64, lo1: f64, la2: f64, lo2: f64| -> f64 {
             let r = 6_371_000.0f64;
             let (p1, p2) = (la1.to_radians(), la2.to_radians());
@@ -2359,6 +2395,110 @@ pub fn export_edges(path: &Path, out: &Path, segments_out: Option<&Path>) -> Res
             seg_out.display()
         );
     }
+    Ok(())
+}
+
+/// `export-edges --nodes`: one row per OSM node id, sorted by id, with
+/// the position (fixed point 1e-7 degrees) the container holds for it.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct NodeTable {
+    pub id: Vec<i64>,
+    pub lat_e7: Vec<i32>,
+    pub lon_e7: Vec<i32>,
+    /// Ids seen again at another position (the first one is kept).
+    pub conflicts: usize,
+}
+
+/// Build the node table from the per-edge sources, without I/O.
+///
+/// `ends[ei]` is edge `ei`'s `(osm(u), osm(v))`, `None` when unmapped;
+/// `chain(ei)` its OSM id chain (empty when the container has none);
+/// `poly(ei)` its `(lat_e7, lon_e7)` vertices, `u` first. A chain that
+/// matches the polyline vertex for vertex gives every vertex; the
+/// endpoints are always added from the polyline's ends, so a chainless
+/// edge (the NBG-endpoint fallback rows) is covered too.
+pub fn node_table<'a, C, P>(ends: &[Option<(i64, i64)>], chain: C, poly: P) -> NodeTable
+where
+    C: Fn(usize) -> &'a [i64],
+    P: Fn(usize) -> Vec<(i32, i32)>,
+{
+    use std::collections::hash_map::Entry;
+    let mut pos: std::collections::HashMap<i64, (i32, i32)> = std::collections::HashMap::new();
+    let mut conflicts = 0usize;
+    let mut add = |id: i64, p: (i32, i32)| match pos.entry(id) {
+        Entry::Vacant(v) => {
+            v.insert(p);
+        }
+        Entry::Occupied(o) => {
+            if *o.get() != p {
+                conflicts += 1;
+            }
+        }
+    };
+    for (ei, e) in ends.iter().enumerate() {
+        let Some((u, v)) = *e else { continue };
+        let pts = poly(ei);
+        let (Some(&first), Some(&last)) = (pts.first(), pts.last()) else {
+            continue;
+        };
+        let c = chain(ei);
+        if c.len() >= 2 && c.len() == pts.len() {
+            for (&id, &p) in c.iter().zip(&pts) {
+                add(id, p);
+            }
+        }
+        add(u, first);
+        add(v, last);
+    }
+    let mut rows: Vec<(i64, (i32, i32))> = pos.into_iter().collect();
+    rows.sort_unstable_by_key(|r| r.0);
+    NodeTable {
+        id: rows.iter().map(|r| r.0).collect(),
+        lat_e7: rows.iter().map(|r| r.1.0).collect(),
+        lon_e7: rows.iter().map(|r| r.1.1).collect(),
+        conflicts,
+    }
+}
+
+/// Write the node table as parquet `(id i64, lat f64, lon f64)`, degrees,
+/// with the container's file name and the row count in the KV metadata.
+pub fn write_node_table(t: &NodeTable, out: &Path, container: &Path) -> Result<()> {
+    use arrow::array::{Float64Array, Int64Array};
+    use arrow::datatypes::{DataType, Field, Schema};
+    use arrow::record_batch::RecordBatch;
+    use std::sync::Arc;
+
+    let deg = |v: &[i32]| -> Float64Array { v.iter().map(|&x| x as f64 * 1e-7).collect() };
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("id", DataType::Int64, false),
+        Field::new("lat", DataType::Float64, false),
+        Field::new("lon", DataType::Float64, false),
+    ]));
+    let batch = RecordBatch::try_new(
+        schema.clone(),
+        vec![
+            Arc::new(Int64Array::from(t.id.clone())),
+            Arc::new(deg(&t.lat_e7)),
+            Arc::new(deg(&t.lon_e7)),
+        ],
+    )?;
+    let props = parquet::file::properties::WriterProperties::builder()
+        .set_key_value_metadata(Some(vec![
+            parquet::file::metadata::KeyValue::new(
+                "container".to_string(),
+                container
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("?")
+                    .to_string(),
+            ),
+            parquet::file::metadata::KeyValue::new("nodes".to_string(), t.id.len().to_string()),
+        ]))
+        .build();
+    let file = std::fs::File::create(out).with_context(|| format!("creating {}", out.display()))?;
+    let mut writer = parquet::arrow::ArrowWriter::try_new(file, schema, Some(props))?;
+    writer.write(&batch)?;
+    writer.close()?;
     Ok(())
 }
 
@@ -4470,5 +4610,123 @@ mod topology_diff_tests {
         let msg = res.unwrap_err().to_string();
         assert!(msg.contains("gamma"), "unexpected error: {}", msg);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod node_table_tests {
+    use super::*;
+
+    // Two edges: 1 -> 2 -> 3 with a chain through vertex 10, and a
+    // chainless edge 3 -> 4 (the NBG-endpoint fallback rows).
+    /// (ends, chains, polylines) per edge.
+    type Sample = (Vec<Option<(i64, i64)>>, Vec<Vec<i64>>, Vec<Vec<(i32, i32)>>);
+
+    fn sample() -> Sample {
+        let ends = vec![Some((1, 3)), Some((3, 4)), None];
+        let chains = vec![vec![1, 10, 3], vec![], vec![7, 8]];
+        let polys = vec![
+            vec![
+                (508_500_000, 43_500_000),
+                (508_600_000, 43_600_000),
+                (508_700_000, 43_700_000),
+            ],
+            vec![(508_700_000, 43_700_000), (508_800_000, 43_800_000)],
+            vec![(0, 0), (1, 1)],
+        ];
+        (ends, chains, polys)
+    }
+
+    #[test]
+    fn covers_chain_vertices_and_endpoints_sorted_and_unique() {
+        let (ends, chains, polys) = sample();
+        let t = node_table(&ends, |ei| chains[ei].as_slice(), |ei| polys[ei].clone());
+        assert_eq!(t.id, vec![1, 3, 4, 10]);
+        assert_eq!(
+            t.lat_e7,
+            vec![508_500_000, 508_700_000, 508_800_000, 508_600_000]
+        );
+        assert_eq!(
+            t.lon_e7,
+            vec![43_500_000, 43_700_000, 43_800_000, 43_600_000]
+        );
+        assert_eq!(t.conflicts, 0);
+    }
+
+    #[test]
+    fn every_segment_id_is_located() {
+        // The ids the per-segment export (and edges_flow) emits: every
+        // n_from / n_to of a matching chain, else the NBG endpoints.
+        let (ends, chains, polys) = sample();
+        let t = node_table(&ends, |ei| chains[ei].as_slice(), |ei| polys[ei].clone());
+        for (ei, e) in ends.iter().enumerate() {
+            let Some((u, v)) = *e else { continue };
+            let c = &chains[ei];
+            let ids: Vec<i64> = if c.len() >= 2 && c.len() == polys[ei].len() {
+                c.clone()
+            } else {
+                vec![u, v]
+            };
+            for id in ids {
+                assert!(t.id.binary_search(&id).is_ok(), "id {id} missing");
+            }
+        }
+        // An unmapped edge contributes nothing.
+        assert!(t.id.binary_search(&7).is_err());
+    }
+
+    #[test]
+    fn a_chain_that_disagrees_with_the_polyline_is_not_trusted() {
+        let ends = vec![Some((1, 2))];
+        let chains = [vec![1, 99, 98, 2]];
+        let polys = [vec![(10, 20), (30, 40)]];
+        let t = node_table(&ends, |ei| chains[ei].as_slice(), |ei| polys[ei].clone());
+        assert_eq!(t.id, vec![1, 2]);
+    }
+
+    #[test]
+    fn a_second_position_is_counted_and_the_first_kept() {
+        let ends = vec![Some((1, 2)), Some((2, 3))];
+        let polys = [vec![(10, 20), (30, 40)], vec![(31, 41), (50, 60)]];
+        let t = node_table(&ends, |_| &[][..], |ei| polys[ei].clone());
+        assert_eq!(t.id, vec![1, 2, 3]);
+        assert_eq!(t.lat_e7[1], 30);
+        assert_eq!(t.conflicts, 1);
+    }
+
+    #[test]
+    fn writes_degrees_parquet() {
+        use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+        let (ends, chains, polys) = sample();
+        let t = node_table(&ends, |ei| chains[ei].as_slice(), |ei| polys[ei].clone());
+        let dir = tempfile::TempDir::new().unwrap();
+        let out = dir.path().join("engine_nodes.parquet");
+        write_node_table(&t, &out, Path::new("/x/belgium.butterfly")).unwrap();
+        let b =
+            ParquetRecordBatchReaderBuilder::try_new(std::fs::File::open(&out).unwrap()).unwrap();
+        let kv = b
+            .metadata()
+            .file_metadata()
+            .key_value_metadata()
+            .unwrap()
+            .clone();
+        assert!(
+            kv.iter()
+                .any(|k| k.key == "container" && k.value.as_deref() == Some("belgium.butterfly"))
+        );
+        let batch = b.build().unwrap().next().unwrap().unwrap();
+        let names: Vec<_> = batch
+            .schema()
+            .fields()
+            .iter()
+            .map(|f| f.name().clone())
+            .collect();
+        assert_eq!(names, ["id", "lat", "lon"]);
+        let lat = batch
+            .column(1)
+            .as_any()
+            .downcast_ref::<arrow::array::Float64Array>()
+            .unwrap();
+        assert!((lat.value(0) - 50.85).abs() < 1e-9);
     }
 }
