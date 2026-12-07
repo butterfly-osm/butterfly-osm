@@ -1,0 +1,2 @@
+# gitleaks false positives (fingerprints). generic-api-key on a test tag-name list, no secret.
+route/src/model/evaluate.rs:generic-api-key:509
