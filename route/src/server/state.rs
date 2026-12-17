@@ -886,7 +886,14 @@ impl ServerState {
             }
         }
         // Slow path: evicted, lazy-reload under write lock with
-        // single-flight semantics.
+        // single-flight semantics. The reload is ~30 s of blocking IO and
+        // every concurrent caller parks on the write lock: run it off the
+        // runtime (#106) or the first burst after an idle eviction pins all
+        // tokio workers, `/health` times out and the pod goes unready.
+        super::avoid::off_runtime(|| self.reload_slot(slot, mode))
+    }
+
+    fn reload_slot(&self, slot: &ModeSlot, mode: Mode) -> std::sync::Arc<ModeData> {
         let mut w = slot.state.write();
         if let Some(arc) = w.as_ref() {
             // Someone else loaded while we waited for the lock.
