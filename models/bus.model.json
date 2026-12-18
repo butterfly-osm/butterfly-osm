@@ -103,7 +103,11 @@
       "-1",
       "reverse"
     ],
-    "default_oneway_highways": []
+    "default_oneway_highways": [],
+    "implied_oneway_junctions": [
+      "roundabout",
+      "circular"
+    ]
   },
   "priority": [
     {

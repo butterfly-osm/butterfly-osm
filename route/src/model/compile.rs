@@ -84,6 +84,9 @@ pub struct CompiledModel {
     pub forward_value_ids: Vec<u32>,
     pub reverse_value_ids: Vec<u32>,
     pub default_oneway_highway_ids: Vec<u32>,
+    /// Key id of `junction`, and the value ids that imply a forward one-way.
+    pub junction_key_id: Option<u32>,
+    pub implied_oneway_junction_ids: Vec<u32>,
 
     // Priority
     pub priority_rules: Vec<CompiledPriorityRule>,
@@ -125,6 +128,8 @@ impl CompiledModel {
             forward_value_ids: vec![],
             reverse_value_ids: vec![],
             default_oneway_highway_ids: vec![],
+            junction_key_id: None,
+            implied_oneway_junction_ids: vec![],
             priority_rules: vec![],
             highway_class_table: vec![],
             class_bit_rules: vec![],
@@ -277,6 +282,14 @@ pub fn compile_model(
         .filter_map(|h| rev_val.get(h.as_str()).copied())
         .collect();
 
+    let junction_key_id = rev_key.get("junction").copied();
+    let implied_oneway_junction_ids: Vec<u32> = schema
+        .oneway
+        .implied_oneway_junctions
+        .iter()
+        .filter_map(|v| rev_val.get(v.as_str()).copied())
+        .collect();
+
     // --- Priority rules ---
     let priority_rules: Vec<CompiledPriorityRule> = schema
         .priority
@@ -346,6 +359,8 @@ pub fn compile_model(
         forward_value_ids,
         reverse_value_ids,
         default_oneway_highway_ids,
+        junction_key_id,
+        implied_oneway_junction_ids,
 
         priority_rules,
 

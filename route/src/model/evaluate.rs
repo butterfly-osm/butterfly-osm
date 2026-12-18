@@ -83,6 +83,11 @@ pub fn evaluate_way(
 
     // Handle oneway
     if model.respect_oneway {
+        // An explicit `oneway` value (even `no`) wins over every implied one-way below.
+        let explicit_oneway = model
+            .oneway_key_id
+            .and_then(|k| find_value_for_key(kv_keys, kv_vals, k))
+            .is_some();
         if let Some(oneway_key_id) = model.oneway_key_id
             && let Some(oneway_val_id) = find_value_for_key(kv_keys, kv_vals, oneway_key_id)
         {
@@ -97,6 +102,16 @@ pub fn evaluate_way(
 
         // Default oneways (e.g., motorways)
         if output.oneway == 0 && model.default_oneway_highway_ids.contains(&highway_val_id) {
+            output.access_rev = false;
+            output.oneway = 1;
+        }
+        // Implied by the junction type (roundabout, circular), unless `oneway` is tagged.
+        if output.oneway == 0
+            && !explicit_oneway
+            && let Some(jk) = model.junction_key_id
+            && let Some(jv) = find_value_for_key(kv_keys, kv_vals, jk)
+            && model.implied_oneway_junction_ids.contains(&jv)
+        {
             output.access_rev = false;
             output.oneway = 1;
         }
@@ -329,6 +344,8 @@ mod tests {
     const K_SIDEWALK: u32 = 4;
     const K_ACCESS: u32 = 5;
     const K_MOTOR_VEHICLE: u32 = 6;
+    const K_JUNCTION: u32 = 7;
+    const K_ONEWAY: u32 = 8;
 
     const V_MOTORWAY: u32 = 1;
     const V_MOTORWAY_LINK: u32 = 2;
@@ -338,6 +355,9 @@ mod tests {
     const V_NO: u32 = 6;
     const V_PRIVATE: u32 = 7;
     const V_TRUNK: u32 = 8;
+    const V_ROUNDABOUT: u32 = 9;
+    const V_CIRCULAR: u32 = 10;
+    const V_MINUS1: u32 = 11;
 
     fn dicts() -> (HashMap<u32, String>, HashMap<u32, String>) {
         let key_dict: HashMap<u32, String> = [
@@ -347,6 +367,8 @@ mod tests {
             (K_SIDEWALK, "sidewalk"),
             (K_ACCESS, "access"),
             (K_MOTOR_VEHICLE, "motor_vehicle"),
+            (K_JUNCTION, "junction"),
+            (K_ONEWAY, "oneway"),
         ]
         .into_iter()
         .map(|(id, s)| (id, s.to_string()))
@@ -360,6 +382,9 @@ mod tests {
             (V_NO, "no"),
             (V_PRIVATE, "private"),
             (V_TRUNK, "trunk"),
+            (V_ROUNDABOUT, "roundabout"),
+            (V_CIRCULAR, "circular"),
+            (V_MINUS1, "-1"),
         ]
         .into_iter()
         .map(|(id, s)| (id, s.to_string()))
@@ -386,6 +411,62 @@ mod tests {
         assert!(!out.access_fwd, "access_fwd must be false");
         assert!(!out.access_rev, "access_rev must be false");
         assert_eq!(out.base_speed_mmps, 0, "speed must be 0 for denied way");
+    }
+
+    /// `junction=roundabout|circular` is one-way for every motor model that respects `oneway`,
+    /// unless `oneway` is tagged (`no` keeps it two-way, `-1` reverses it); never for foot/bike.
+    #[test]
+    fn roundabout_implies_oneway_unless_tagged() {
+        for m in ["car", "bus", "motorcycle", "scooter", "truck"] {
+            let (model, val_dict) = compile_shipped(m);
+            for j in [V_ROUNDABOUT, V_CIRCULAR] {
+                let out = evaluate_way(
+                    &model,
+                    &[K_HIGHWAY, K_JUNCTION],
+                    &[V_RESIDENTIAL, j],
+                    &val_dict,
+                );
+                assert!(
+                    out.access_fwd && !out.access_rev && out.oneway == 1,
+                    "{m}: junction {j} must be one-way"
+                );
+            }
+            let out = evaluate_way(
+                &model,
+                &[K_HIGHWAY, K_JUNCTION, K_ONEWAY],
+                &[V_RESIDENTIAL, V_ROUNDABOUT, V_NO],
+                &val_dict,
+            );
+            assert!(
+                out.access_fwd && out.access_rev && out.oneway == 0,
+                "{m}: oneway=no wins"
+            );
+            let out = evaluate_way(
+                &model,
+                &[K_HIGHWAY, K_JUNCTION, K_ONEWAY],
+                &[V_RESIDENTIAL, V_ROUNDABOUT, V_MINUS1],
+                &val_dict,
+            );
+            assert!(
+                !out.access_fwd && out.access_rev && out.oneway == 2,
+                "{m}: oneway=-1 wins"
+            );
+            let out = evaluate_way(&model, &[K_HIGHWAY], &[V_RESIDENTIAL], &val_dict);
+            assert!(
+                out.access_fwd && out.access_rev,
+                "{m}: a plain street stays two-way"
+            );
+        }
+        for m in ["foot", "bike"] {
+            let (model, val_dict) = compile_shipped(m);
+            let out = evaluate_way(
+                &model,
+                &[K_HIGHWAY, K_JUNCTION],
+                &[V_RESIDENTIAL, V_ROUNDABOUT],
+                &val_dict,
+            );
+            assert!(out.access_fwd && out.access_rev, "{m}: not affected");
+        }
     }
 
     /// #470: `highway=motorway` + `foot=yes` must still evaluate to
