@@ -116,6 +116,10 @@
     "default_oneway_highways": [
       "motorway",
       "motorway_link"
+    ],
+    "implied_oneway_junctions": [
+      "roundabout",
+      "circular"
     ]
   },
   "priority": [

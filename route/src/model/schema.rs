@@ -98,6 +98,10 @@ pub struct OnewayConfig {
     pub reverse_values: Vec<String>,
     #[serde(default)]
     pub default_oneway_highways: Vec<String>,
+    /// `junction` values that imply a forward one-way when the way carries no explicit `oneway` value
+    /// (OSM: `junction=roundabout` / `circular` are one-way by definition).
+    #[serde(default)]
+    pub implied_oneway_junctions: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
