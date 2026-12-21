@@ -32,7 +32,7 @@ docker build -t butterfly-route .                  # serving image
 docker build --target tools -t butterfly-tools .   # pipeline / fetch image
 ```
 
-`Dockerfile.tools` still builds the tools image, but it is deprecated: it is generated from `Dockerfile` by `scripts/gen-dockerfile-tools.sh` (CI checks it is current) and will be removed after one release. Use `--target tools`.
+The tools image is `docker build --target tools .` (the old `Dockerfile.tools` shim is gone).
 
 `butterfly-route healthcheck [--url URL] [--timeout-secs N]` performs a plain HTTP GET and exits 0 on 2xx, 1 otherwise — usable outside Docker too. Kubernetes ignores `HEALTHCHECK` and should keep using its own `httpGet` probe against `/health`.
 
