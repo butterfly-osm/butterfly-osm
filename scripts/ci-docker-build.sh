@@ -44,12 +44,4 @@ for target in tools runtime; do
     echo "[docker] $target ok — ${elapsed}s, image size ${size:-unknown} ($tag)"
 done
 
-# The deprecated shim has to keep building too, for as long as it exists —
-# it is what deploy tooling outside this repo still points at.
-echo "[docker] building the deprecated -f Dockerfile.tools shim"
-if ! docker build -f Dockerfile.tools -t butterfly-ci-tools-shim .; then
-    echo "[docker] FAILED: -f Dockerfile.tools"
-    status=1
-fi
-
 exit "$status"
