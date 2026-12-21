@@ -5,8 +5,9 @@ All notable changes to the butterfly-osm ecosystem will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-For detailed tool-specific changes, see individual tool changelogs:
-- [butterfly-dl](./tools/butterfly-dl/CHANGELOG.md) - OSM data downloader
+For butterfly-dl's own changes, see [dl/CHANGELOG.md](./dl/CHANGELOG.md).
+Deployments go by git commit, not by crate version: the crates are no longer
+published, and `[Unreleased]` below holds everything since 2.0.0.
 
 ## [Unreleased]
 
@@ -2088,6 +2089,11 @@ no query-latency regression. Cumulative Europe-scale projection at
 ### Changed
 - **Workspace structure**: Simplified to focus on production-ready butterfly-dl and butterfly-common foundation
 - **Development focus**: Concentrating on core data acquisition tools before expanding to additional planned tools
+
+## [2.0.1] - 2026-10-13
+
+### Changed
+- Last crates.io release of `butterfly-common` and `butterfly-dl`, cut from the 2.0.0 base: the crate pages only carry a notice that no further releases are published there. Tag `v2.0.1`; nothing of the later engine work is in it.
 
 ## [2.0.0] - 2025-06-27
 
