@@ -5,8 +5,9 @@ All notable changes to the butterfly-osm ecosystem will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-For detailed tool-specific changes, see individual tool changelogs:
-- [butterfly-dl](./tools/butterfly-dl/CHANGELOG.md) - OSM data downloader
+For butterfly-dl's own changes, see [dl/CHANGELOG.md](./dl/CHANGELOG.md).
+Deployments go by git commit, not by crate version: the crates are no longer
+published, and `[Unreleased]` below holds everything since 2.0.0.
 
 ## [Unreleased]
 
@@ -17,6 +18,7 @@ For detailed tool-specific changes, see individual tool changelogs:
 - `export-edges --nodes <out.parquet>`: the container's node table, `(id i64, lat f64, lon f64)` sorted by id, one row per OSM node id a route, `edges_batch` or `edges_flow` row can carry (every vertex of a per-edge OSM id chain, plus each edge's NBG endpoints), at the position the container itself holds. A consumer locates the router's edges with the graph's own coordinates instead of joining a separately extracted, differently dated OSM node table (where nodes deleted upstream or outside its region come back without a position). An id seen again at another position is counted and the first kept.
 
 ### Fixed
+- serve: the REST startup lines name the address actually bound (`0.0.0.0:<port>`), logged after the bind succeeds; they said `127.0.0.1` while the server listened on every interface.
 - profiles: `junction=roundabout` / `junction=circular` ways are one-way when they carry no `oneway` tag (OSM defines them as one-way), for every motor model that respects `oneway` (car, bus, motorcycle, scooter, truck; new model key `oneway.implied_oneway_junctions`). An explicit `oneway` value (`no`, `-1`, ...) still wins; foot and bike are unchanged. Belgium: 13,854 car-routable roundabout ways go from two-way to forward one-way, nothing else changes in the car way attributes. On a car-only Belgium build, a 200 × 200 matrix sample changes on 33.6 % of the cells, median +3 s (+0.1 %), max +23 s, none faster, none unreachable; routing a roundabout segment against its direction is now longer on 119 of 150 sampled segments (median +9 s / +60 m) instead of driving the wrong way.
 - serve: memory admission that cannot be outrun by a burst (#661). The budget is checked against UNRECLAIMABLE memory (`RssAnon + VmLck`) instead of `VmRSS`, which counted the clean file pages of the mmapped container (refusals with real headroom, while anon growth went unseen); the RSS poller uses the same reading. Admission is bounded by a hard cap on heavy requests in flight (`BUTTERFLY_MAX_HEAVY`, default 8) on top of the byte estimate, and REST `/table` queues for a free slot (`BUTTERFLY_ADMISSION_WAIT_MS`, default 15 s; at most `BUTTERFLY_ADMISSION_QUEUE`, default 128, waiting) before `503` + `Retry-After`; a request that can never fit above the boot floor gets `413` with how to split or bound it. An avoid-polygon recustomization (a full weight set) is admitted the same way (`503` when busy, was unbounded). `/health` is outside the API concurrency limit, so a queue of heavy requests cannot starve the probes. New gauges: `butterfly_admission_{in_flight,waiting,reserved_bytes,budget_bytes,baseline_bytes}`, `butterfly_process_unreclaimable_bytes`, counter `butterfly_admission_refused_total{reason}`.
 - deps: arrow, arrow-flight and parquet 58 -> 60.1.0. parquet 60 no longer depends on the `thrift` crate, which removes thrift 0.17.0 (RUSTSEC-2026-0435, unbounded allocation in the binary protocol `read_bytes`, fixed in 0.23.0) from the dependency tree. No API change.
@@ -2090,6 +2092,11 @@ no query-latency regression. Cumulative Europe-scale projection at
 ### Changed
 - **Workspace structure**: Simplified to focus on production-ready butterfly-dl and butterfly-common foundation
 - **Development focus**: Concentrating on core data acquisition tools before expanding to additional planned tools
+
+## [2.0.1] - 2026-10-13
+
+### Changed
+- Last crates.io release of `butterfly-common` and `butterfly-dl`, cut from the 2.0.0 base: the crate pages only carry a notice that no further releases are published there. Tag `v2.0.1`; nothing of the later engine work is in it.
 
 ## [2.0.0] - 2025-06-27
 
