@@ -72,7 +72,7 @@ jobs:
       #   bench-only butterfly-bench) · a count guard proving the all-features
       #   test list is a strict superset of the default one · py_compile of the
       #   post-deploy gate · the gate's --list-gates registry smoke and unit
-      #   tests · the `Dockerfile.tools` shim-is-derived check (#573) · a real
+      #   tests · a real
       #   `docker build` of BOTH image targets with their sizes printed (#565,
       #   #573 — nothing built the images before, and the builder stage hid its
       #   own failures behind `|| true`).

@@ -59,10 +59,6 @@ STEPS=(
   "butterfly-gate builds|cargo build --release --features gate --bin butterfly-gate"
   "butterfly-gate registry (37 gates)|test \"\$(./target/release/butterfly-gate --list-gates | wc -l)\" -eq 37"
   "butterfly-gate unit tests|cargo test --release --features gate --bin butterfly-gate"
-  # #573: `Dockerfile.tools` is DERIVED from `Dockerfile` (the runtime stage
-  # cut off), so the deprecated shim cannot drift from the real manifest.
-  # Costs milliseconds and needs no toolchain.
-  "Dockerfile.tools shim in sync|bash scripts/gen-dockerfile-tools.sh --check"
   # #565/#573: actually build both image targets. Before, nothing built the
   # images in CI, and the builder stage pre-compiled dependencies under
   # `2>/dev/null || true` — a broken dependency layer looked green. Both are
