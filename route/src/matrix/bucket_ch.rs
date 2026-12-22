@@ -7256,7 +7256,7 @@ fn ewma_step(prev: u64, sample_ns: u64) -> u64 {
 /// relaxed load/store pair dropped samples. Returns the value the sample was
 /// applied to, so a test can prove the update chain has no gap.
 fn update_cost_ewma(cell: &std::sync::atomic::AtomicU64, sample_ns: u64) -> u64 {
-    match cell.fetch_update(
+    match cell.try_update(
         std::sync::atomic::Ordering::Relaxed,
         std::sync::atomic::Ordering::Relaxed,
         |prev| Some(ewma_step(prev, sample_ns)),

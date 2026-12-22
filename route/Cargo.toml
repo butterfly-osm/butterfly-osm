@@ -137,14 +137,14 @@ prost = "0.14"
 base64 = "0.22.1"
 
 # Prometheus metrics
-axum-prometheus = "0.10"
+axum-prometheus = "0.11"
 # Direct `metrics` macros for app-level counters/gauges/histograms
 # (per-region query metrics, #91; lazy-CRC verification, #160). The
 # axum-prometheus layer installs the global recorder at boot; the
 # macros below land on the same `/metrics` exporter with no extra
 # wiring. Pinned to the major axum-prometheus pulls in transitively
 # so we don't end up with two recorder versions.
-metrics = "0.24"
+metrics = "0.25"
 
 # Transit: GTFS static feed parsing.
 # Pinned to 0.4x: 0.50 swaps chrono for jiff in the public calendar
