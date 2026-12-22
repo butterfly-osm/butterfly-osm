@@ -41,7 +41,7 @@ fn saturating_dec_pending() -> i64 {
     // is the clamped-decrement we returned from the closure, so compute
     // it from `prev` once we know the CAS won.
     let prev = PENDING
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |cur| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |cur| {
             Some((cur - 1).max(0))
         })
         .unwrap_or(0);

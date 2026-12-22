@@ -587,7 +587,7 @@ mod tests {
             &[V_TRUNK, V_NO, V_YES],
             &val_dict,
         );
-        assert!(out.access_fwd, "motor_vehicle=yes must rescue access=no");
+        assert!(out.access_fwd, "motor_vehicle=yes must rescue access=no"); // gitleaks:allow (OSM tag text, not a key)
         assert!(out.base_speed_mmps > 0);
     }
 
