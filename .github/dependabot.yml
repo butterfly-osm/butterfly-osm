@@ -1,0 +1,30 @@
+# Dependency updates, grouped weekly so they land as few PRs (one per ecosystem).
+# Security updates are opened as soon as an advisory is published.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      cargo-minor-patch:
+        update-types: [minor, patch]
+    ignore:
+      # The allocator moves only on its own, after a memory measurement.
+      - dependency-name: tikv-jemallocator
+      - dependency-name: tikv-jemalloc-sys
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      base-images:
+        patterns: ["*"]
