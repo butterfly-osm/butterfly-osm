@@ -1,0 +1,11 @@
+# Accepted advisories of the osv workflow. Each entry has an end date: after it the job goes red again and the entry is reviewed.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+ignoreUntil = 2027-03-31
+reason = "chrono is unmaintained, not vulnerable; arrow 60 depends on it and no fixed version exists"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0186"
+ignoreUntil = 2027-03-31
+reason = "memmap2 0.5 comes from osmpbf 0.3.8, the latest release; the affected advise_range and flush_range calls are not used"

@@ -1,0 +1,45 @@
+# Dependency advisory gate: fails when a lockfile holds a package with a known OSV advisory.
+# Self-contained: a pinned osv-scanner release binary checked against its sha256, a sha-pinned checkout,
+# GitHub-hosted runner, read-only token, no secret. Runs on PRs, on main, and weekly so a newly
+# published advisory turns main red without any commit.
+name: osv
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: osv-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  OSV_VERSION: "2.8.1"
+  OSV_SHA256: "57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f"
+
+jobs:
+  osv:
+    name: osv-scanner
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install osv-scanner (pinned, checksum-verified)
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL -o osv-scanner "https://github.com/google/osv-scanner/releases/download/v${OSV_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SHA256}  osv-scanner" | sha256sum -c -
+          chmod +x osv-scanner
+
+      - name: Scan lockfiles
+        run: ./osv-scanner scan source --recursive .
