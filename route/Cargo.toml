@@ -106,8 +106,8 @@ tower = { version = "0.5.3", features = ["limit"] }
 tower-http = { version = "0.6.8", features = ["cors", "trace", "timeout", "catch-panic", "compression-gzip", "compression-br"] }
 
 # Spatial indexing & geometry
-rstar = "0.12.2"
-geo = "0.33"
+rstar = "0.14"
+geo = "0.34"
 
 # Priority queue for Dijkstra
 priority-queue = "2.7.0"
