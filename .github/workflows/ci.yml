@@ -26,7 +26,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # The upstream-clean guard scans commit MESSAGES from the merge-base
           # with the base branch (#592). A depth-1 checkout has no history and
