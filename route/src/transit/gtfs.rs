@@ -293,9 +293,11 @@ fn compile_into(
 /// `calendar.txt` + `calendar_dates.txt`.
 fn active_service_ids(gtfs: &Gtfs, date: NaiveDate) -> HashSet<String> {
     let mut active: HashSet<String> = HashSet::new();
+    // gtfs-structures gives its calendar as jiff dates
+    let day = jiff::civil::date(date.year() as i16, date.month() as i8, date.day() as i8);
 
     for (service_id, calendar) in &gtfs.calendar {
-        if date < calendar.start_date || date > calendar.end_date {
+        if day < calendar.start_date || day > calendar.end_date {
             continue;
         }
         let valid = match date.weekday() {
@@ -315,7 +317,7 @@ fn active_service_ids(gtfs: &Gtfs, date: NaiveDate) -> HashSet<String> {
     // Apply calendar_dates.txt exceptions: Added or Deleted on specific dates.
     for (service_id, exceptions) in &gtfs.calendar_dates {
         for ex in exceptions {
-            if ex.date != date {
+            if ex.date != day {
                 continue;
             }
             match ex.exception_type {
