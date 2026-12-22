@@ -76,7 +76,7 @@ butterfly-dl = { path = "../dl" }
 chrono = "0.4.44"
 
 # Streaming XML parser for NeTEx-EPIP loader (#101, STIB)
-quick-xml = "0.39"
+quick-xml = "0.41"
 
 # Coordinate reprojection for NeTEx-EPIP (STIB publishes in Lambert-93
 # EPSG:2154; butterfly uses WGS84 throughout). proj4rs is pure Rust,
