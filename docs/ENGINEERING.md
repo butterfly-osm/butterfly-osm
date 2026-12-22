@@ -27,9 +27,8 @@ ahead of time and committed (`route/src/transit/gtfs_realtime.rs`, #574).
 
 One multi-target image manifest (#573): `Dockerfile` holds a shared `builder`
 stage plus a `tools` and a `runtime` stage, `runtime` last so a bare
-`docker build .` still produces the serving image. `Dockerfile.tools` is a
-deprecated generated shim (`scripts/gen-dockerfile-tools.sh`, checked by CI)
-kept for one release. Release binaries are stripped
+`docker build .` still produces the serving image; the tools image is
+`--target tools`. Release binaries are stripped
 (`[profile.release] strip = "symbols"`); build `--profile release-debug` when
 you need named backtrace frames. Multi-stage image
 (`rust:1.95-trixie` → `debian:trixie-slim`, non-root); default

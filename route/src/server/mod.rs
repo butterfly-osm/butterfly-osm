@@ -1078,18 +1078,12 @@ async fn start_rest_server(state: Arc<regions::RegionsState>, port: u16) -> Resu
     let app = api::build_router(state);
 
     let addr = format!("0.0.0.0:{}", port);
-    tracing::info!(
-        port = port,
-        "REST server listening on http://127.0.0.1:{}",
-        port
-    );
-    tracing::info!(
-        port = port,
-        "Swagger UI: http://127.0.0.1:{}/swagger-ui/",
-        port
-    );
-
     let listener = tokio::net::TcpListener::bind(&addr).await?;
+    // Log the address actually bound, once the bind has succeeded.
+    let bound = listener.local_addr()?;
+    tracing::info!(port = port, "REST server listening on http://{}", bound);
+    tracing::info!(port = port, "Swagger UI: http://{}/swagger-ui/", bound);
+
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await?;
