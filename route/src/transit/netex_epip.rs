@@ -124,7 +124,12 @@ pub fn load_into_builder(
         let mut archive = zip::ZipArchive::new(BufReader::new(file))
             .with_context(|| format!("reading zip {}", path.display()))?;
         let names: Vec<String> = (0..archive.len())
-            .filter_map(|i| archive.by_index_raw(i).ok().map(|f| f.name().to_string()))
+            .filter_map(|i| {
+                archive
+                    .by_index_raw(i)
+                    .ok()
+                    .and_then(|f| f.name().ok().map(|n| n.to_string()))
+            })
             .collect();
         let order = publication_file_order(&names);
         if order.is_empty() {
