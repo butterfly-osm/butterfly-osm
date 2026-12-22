@@ -174,7 +174,7 @@ impl SpatialIndex {
     /// nearest-neighbour hit within `MAX_SNAP_DISTANCE_M` is the
     /// answer, no rejection loop needed.
     pub fn snap_unfiltered(&self, lon: f64, lat: f64) -> Option<u32> {
-        let point = self.tree.nearest_neighbor(&[lon, lat])?;
+        let point = self.tree.nearest_neighbor([lon, lat])?;
         let dist_m = Self::distance_meters(lon, lat, point.coords[0], point.coords[1]);
         if dist_m > MAX_SNAP_DISTANCE_M {
             return None;
@@ -204,7 +204,7 @@ impl SpatialIndex {
         // Iterate through all candidates by distance until we exceed max distance
         // Note: we don't limit by count because pedestrianized areas may have
         // thousands of non-car edges before the nearest car-accessible one
-        for point in self.tree.nearest_neighbor_iter(&[lon, lat]) {
+        for point in self.tree.nearest_neighbor_iter([lon, lat]) {
             // Check distance in meters
             let dist_m = Self::distance_meters(lon, lat, point.coords[0], point.coords[1]);
             if dist_m > MAX_SNAP_DISTANCE_M {
@@ -236,7 +236,7 @@ impl SpatialIndex {
         let mut result = Vec::with_capacity(k);
         let mut seen: std::collections::HashSet<u32> = std::collections::HashSet::with_capacity(k);
 
-        for point in self.tree.nearest_neighbor_iter(&[lon, lat]) {
+        for point in self.tree.nearest_neighbor_iter([lon, lat]) {
             // Check distance in meters
             let dist_m = Self::distance_meters(lon, lat, point.coords[0], point.coords[1]);
             if dist_m > MAX_SNAP_DISTANCE_M {
@@ -265,7 +265,7 @@ impl SpatialIndex {
         mask: &[u64],
         _k: usize,
     ) -> Option<(u32, f64, f64, f64)> {
-        for point in self.tree.nearest_neighbor_iter(&[lon, lat]) {
+        for point in self.tree.nearest_neighbor_iter([lon, lat]) {
             let dist_m = Self::distance_meters(lon, lat, point.coords[0], point.coords[1]);
             if dist_m > MAX_SNAP_DISTANCE_M {
                 return None;
@@ -296,7 +296,7 @@ impl SpatialIndex {
         let mut result = Vec::with_capacity(k);
         let mut seen: std::collections::HashSet<u32> = std::collections::HashSet::with_capacity(k);
 
-        for point in self.tree.nearest_neighbor_iter(&[lon, lat]) {
+        for point in self.tree.nearest_neighbor_iter([lon, lat]) {
             let dist_m = Self::distance_meters(lon, lat, point.coords[0], point.coords[1]);
             if dist_m > MAX_SNAP_DISTANCE_M {
                 break;
@@ -327,7 +327,7 @@ impl SpatialIndex {
         bearing: u16,
         range: u16,
     ) -> Option<(u32, f64, f64, f64)> {
-        for point in self.tree.nearest_neighbor_iter(&[lon, lat]) {
+        for point in self.tree.nearest_neighbor_iter([lon, lat]) {
             let dist_m = Self::distance_meters(lon, lat, point.coords[0], point.coords[1]);
             if dist_m > MAX_SNAP_DISTANCE_M {
                 return None;
@@ -385,7 +385,7 @@ impl SpatialIndex {
         max_lat: f64,
     ) -> impl Iterator<Item = &IndexedPoint> {
         let envelope = AABB::from_corners([min_lon, min_lat], [max_lon, max_lat]);
-        self.tree.locate_in_envelope(&envelope)
+        self.tree.locate_in_envelope(envelope)
     }
 }
 

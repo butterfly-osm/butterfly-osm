@@ -126,7 +126,7 @@ impl StopSpatialIndex {
         // new element is strictly smaller.
         let mut heap: BinaryHeap<HeapEntry> = BinaryHeap::with_capacity(k + 1);
 
-        for hit in self.tree.nearest_neighbor_iter(&[lon, lat]) {
+        for hit in self.tree.nearest_neighbor_iter([lon, lat]) {
             // Early exit: the r-tree iterator emits candidates in
             // ascending euclidean-degree distance. Once that exceeds
             // our degree ceiling, nothing further can possibly be
