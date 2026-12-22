@@ -94,7 +94,7 @@ axum = "0.8.8"
 tokio = { workspace = true }
 tokio-stream = "0.1.18"
 tokio-util = "0.7.18"
-utoipa = { version = "5.4", features = ["axum_extras"] }
+utoipa = { version = "6.0", features = ["axum_extras"] }
 # `vendored` embeds the Swagger UI assets at compile time via the
 # `utoipa-swagger-ui-vendored` crate. Without it, the build script tries
 # to download swagger-ui from GitHub, which is a network dependency we
