@@ -19,7 +19,7 @@
 # Pin to trixie for reproducibility. For exact reproducibility, pin to a SHA
 # digest.
 # ---------------------------------------------------------------------------
-FROM rust:1.95-trixie AS builder
+FROM rust:1.99-trixie AS builder
 
 WORKDIR /build
 
