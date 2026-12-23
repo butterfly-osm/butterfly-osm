@@ -350,6 +350,9 @@ pub fn edges_batch_schema() -> Schema {
 /// consumer immediately re-aggregates. A trailing empty FlightData carries
 /// the conservation summary as JSON `app_metadata`:
 /// `{"n_pairs", "n_unreachable", "total_weight_in", "total_weight_assigned"}`.
+///
+/// A request that carries the optional `attr_weights` column gets one more
+/// output column, `attr_flows` ([`edges_flow_attrs_schema`]).
 pub fn edges_flow_schema() -> Schema {
     Schema::new(vec![
         Field::new("group", DataType::UInt32, false),
@@ -357,6 +360,22 @@ pub fn edges_flow_schema() -> Schema {
         Field::new("osm_node_to", DataType::Int64, false),
         Field::new("flow", DataType::Float64, false),
     ])
+}
+
+/// [`edges_flow_schema`] plus `attr_flows: FixedSizeList<Float64, k>`, the
+/// accumulated `attr_weights` of the pairs crossing the edge.
+pub fn edges_flow_attrs_schema(k: usize) -> Schema {
+    let mut fields = edges_flow_schema().fields().to_vec();
+    fields.push(Arc::new(Field::new(
+        "attr_flows",
+        DataType::FixedSizeList(attr_item_field(), k as i32),
+        false,
+    )));
+    Schema::new(fields)
+}
+
+fn attr_item_field() -> Arc<Field> {
+    Arc::new(Field::new("item", DataType::Float64, false))
 }
 
 /// Schema for `transit_bulk` Flight action (#119).
@@ -4124,9 +4143,11 @@ fn catchment_schema() -> Schema {
 /// #460 `edges_flow` DoExchange: weighted OD pairs in, accumulated
 /// per-edge flow out. Input columns: `src_lon, src_lat, dst_lon, dst_lat`
 /// (f64, required), `weight` (f64, optional — default 1.0), `group`
-/// (u32, optional — default 0). Output: [`edges_flow_schema`] rows sorted
-/// by `(group, osm_node_from, osm_node_to)`, then one empty FlightData
-/// whose `app_metadata` is the JSON conservation summary.
+/// (u32, optional — default 0), `attr_weights` (FixedSizeList<f64, k>,
+/// optional, k <= [`MAX_FLOW_ATTRS`]: k further weights on the same path).
+/// Output: [`edges_flow_schema`] rows ([`edges_flow_attrs_schema`] with
+/// attributes) sorted by `(group, osm_node_from, osm_node_to)`, then one
+/// empty FlightData whose `app_metadata` is the JSON conservation summary.
 async fn do_exchange_edges_flow(
     state: Arc<ServerState>,
     mode: Mode,
@@ -4143,6 +4164,8 @@ async fn do_exchange_edges_flow(
     let mut pairs: Vec<[f64; 4]> = Vec::new();
     let mut weights: Vec<f64> = Vec::new();
     let mut groups: Vec<u32> = Vec::new();
+    let attr_k = flow_attr_k(batches)?;
+    let mut attr_values: Vec<f64> = Vec::new();
 
     for batch in batches {
         let f64_col = |name: &str| -> std::result::Result<&Float64Array, Status> {
@@ -4217,12 +4240,19 @@ async fn do_exchange_edges_flow(
                  several exchanges (same total work, bounded server memory; #631)"
             )));
         }
+        if let Some(k) = attr_k {
+            append_attr_weights(batch, k, &mut attr_values)?;
+        }
     }
+    let attrs = super::flow::AttrWeights::new(attr_k.unwrap_or(0), attr_values);
     if pairs.is_empty() {
         return Err(Status::invalid_argument("no input rows"));
     }
 
-    let schema = Arc::new(edges_flow_schema());
+    let schema = Arc::new(match attr_k {
+        Some(k) => edges_flow_attrs_schema(k),
+        None => edges_flow_schema(),
+    });
     let (tx, rx) = tokio::sync::mpsc::channel::<std::result::Result<RecordBatch, Status>>(32);
     let (sum_tx, sum_rx) = tokio::sync::oneshot::channel::<String>();
 
@@ -4235,11 +4265,14 @@ async fn do_exchange_edges_flow(
     // budget; refused cleanly (RESOURCE_EXHAUSTED / UNAVAILABLE) otherwise.
     let mem_admitted = {
         let n_nodes = state.get_mode(mode).cch_topo.n_nodes as usize;
-        crate::server::mem::admit(crate::server::mem::Need::edges(
-            pairs.len(),
-            crate::server::mem::lanes(pairs.len()),
-            n_nodes,
-        ))
+        crate::server::mem::admit(
+            crate::server::mem::Need::edges(
+                pairs.len(),
+                crate::server::mem::lanes(pairs.len()),
+                n_nodes,
+            )
+            .with_flow_attrs(pairs.len(), attrs.k(), n_nodes),
+        )
         .map_err(|r| r.into_status())?
     };
     let mem_permit = mem_admitted.permit;
@@ -4266,13 +4299,16 @@ async fn do_exchange_edges_flow(
         let start = std::time::Instant::now();
         let n_pairs = pairs.len();
         let mode_data = state.get_mode(mode);
-        let (rows, summary) = crate::server::mem::with_pool(&mem_pool, || {
-            super::flow::compute_edges_flow(
-                &state, &mode_data, mode, &pairs, &weights, &groups, true,
+        let out = crate::server::mem::with_pool(&mem_pool, || {
+            super::flow::compute_edges_flow_attrs(
+                &state, &mode_data, mode, &pairs, &weights, &groups, &attrs, true,
             )
         });
+        drop(attrs);
+        let (rows, summary) = (&out.rows, &out.summary);
         tracing::info!(
             n_pairs,
+            n_attrs = attr_k.unwrap_or(0),
             n_rows = rows.len(),
             n_unreachable = summary.n_unreachable,
             total_weight_in = summary.total_weight_in,
@@ -4281,8 +4317,9 @@ async fn do_exchange_edges_flow(
             "do_exchange edges_flow"
         );
 
-        const ROWS_PER_BATCH: usize = 65_536;
-        for chunk in rows.chunks(ROWS_PER_BATCH) {
+        // Same bytes per batch whatever the row width (28 B + 8 B per attribute).
+        let rows_per_batch = 65_536 * 28 / (28 + 8 * attr_k.unwrap_or(0));
+        for (ci, chunk) in rows.chunks(rows_per_batch).enumerate() {
             let mut g_b = UInt32Builder::with_capacity(chunk.len());
             let mut from_b = Int64Builder::with_capacity(chunk.len());
             let mut to_b = Int64Builder::with_capacity(chunk.len());
@@ -4293,16 +4330,27 @@ async fn do_exchange_edges_flow(
                 to_b.append_value(r.osm_to);
                 flow_b.append_value(r.flow);
             }
-            let batch = RecordBatch::try_new(
-                schema_clone.clone(),
-                vec![
-                    Arc::new(g_b.finish()),
-                    Arc::new(from_b.finish()),
-                    Arc::new(to_b.finish()),
-                    Arc::new(flow_b.finish()),
-                ],
-            )
-            .map_err(|e| Status::internal(format!("batch build error: {e}")));
+            let mut columns: Vec<ArrayRef> = vec![
+                Arc::new(g_b.finish()),
+                Arc::new(from_b.finish()),
+                Arc::new(to_b.finish()),
+                Arc::new(flow_b.finish()),
+            ];
+            if let Some(k) = attr_k {
+                let first = ci * rows_per_batch;
+                let mut flat: Vec<f64> = Vec::with_capacity(chunk.len() * k);
+                for i in first..first + chunk.len() {
+                    flat.extend_from_slice(out.attrs(i));
+                }
+                columns.push(Arc::new(FixedSizeListArray::new(
+                    attr_item_field(),
+                    k as i32,
+                    Arc::new(Float64Array::from(flat)),
+                    None,
+                )));
+            }
+            let batch = RecordBatch::try_new(schema_clone.clone(), columns)
+                .map_err(|e| Status::internal(format!("batch build error: {e}")));
             if tx.blocking_send(batch).is_err() {
                 return; // client went away — cooperative cancel
             }
@@ -4311,8 +4359,16 @@ async fn do_exchange_edges_flow(
         // it is sent ONLY here, after every chunk streamed successfully. A
         // panic earlier unwinds the closure, drops `sum_tx` unsent, and the
         // consumer below turns that into a non-OK error.
+        let attr_json = if attr_k.is_some() {
+            format!(
+                r#","attr_weight_in":{:?},"attr_weight_assigned":{:?}"#,
+                out.attr_weight_in, out.attr_weight_assigned
+            )
+        } else {
+            String::new()
+        };
         let summary_json = format!(
-            r#"{{"complete":true,"n_pairs":{},"n_unreachable":{},"total_weight_in":{},"total_weight_assigned":{}}}"#,
+            r#"{{"complete":true,"n_pairs":{},"n_unreachable":{},"total_weight_in":{},"total_weight_assigned":{}{attr_json}}}"#,
             summary.n_pairs,
             summary.n_unreachable,
             summary.total_weight_in,
@@ -4346,6 +4402,77 @@ async fn do_exchange_edges_flow(
         }
     });
     Ok(Response::new(Box::pin(flight_stream.chain(trailer))))
+}
+
+/// Most attributes one `edges_flow` request may carry: every touched edge
+/// holds `8 * k` bytes, so this is a memory bound like the pair cap.
+const MAX_FLOW_ATTRS: usize = 128;
+
+/// Width of the optional `attr_weights` column; all batches must agree.
+fn flow_attr_k(batches: &[RecordBatch]) -> std::result::Result<Option<usize>, Status> {
+    let mut width: Option<Option<usize>> = None;
+    for batch in batches {
+        let k = match batch.column_by_name("attr_weights").map(|c| c.data_type()) {
+            None => None,
+            Some(DataType::FixedSizeList(item, k)) if *item.data_type() == DataType::Float64 => {
+                let k = usize::try_from(*k).unwrap_or(0);
+                if !(1..=MAX_FLOW_ATTRS).contains(&k) {
+                    return Err(Status::invalid_argument(format!(
+                        "attr_weights must hold 1 to {MAX_FLOW_ATTRS} values per row (got {k})"
+                    )));
+                }
+                Some(k)
+            }
+            Some(other) => {
+                return Err(Status::invalid_argument(format!(
+                    "attr_weights must be FixedSizeList<f64, k> (got {other})"
+                )));
+            }
+        };
+        if *width.get_or_insert(k) != k {
+            return Err(Status::invalid_argument(
+                "attr_weights must have the same width in every batch",
+            ));
+        }
+    }
+    Ok(width.flatten())
+}
+
+/// Append the `attr_weights` rows of `batch` (row-major). Nulls have no
+/// default here: a missing attribute vector is a client bug.
+fn append_attr_weights(
+    batch: &RecordBatch,
+    k: usize,
+    out: &mut Vec<f64>,
+) -> std::result::Result<(), Status> {
+    let list = batch
+        .column_by_name("attr_weights")
+        .and_then(|c| c.as_any().downcast_ref::<FixedSizeListArray>())
+        .ok_or_else(|| Status::invalid_argument("attr_weights must be FixedSizeList<f64, k>"))?;
+    let items = list
+        .values()
+        .as_any()
+        .downcast_ref::<Float64Array>()
+        .ok_or_else(|| Status::invalid_argument("attr_weights must hold f64"))?;
+    if list.null_count() > 0 || items.null_count() > 0 {
+        return Err(Status::invalid_argument(
+            "attr_weights must not contain nulls",
+        ));
+    }
+    if let Some(at) = items
+        .values()
+        .iter()
+        .position(|w| !w.is_finite() || *w < 0.0)
+    {
+        return Err(Status::invalid_argument(format!(
+            "row[{}].attr_weights[{}] must be finite and >= 0 (got {})",
+            at / k,
+            at % k,
+            items.value(at)
+        )));
+    }
+    out.extend_from_slice(items.values());
+    Ok(())
 }
 
 async fn do_exchange_catchment(
@@ -5470,6 +5597,69 @@ mod edges_batch_null_row_tests {
             .downcast_ref::<UInt32Array>()
             .unwrap();
         assert_eq!(query_idx.value(0), 20_000, "query_idx dense across chunks");
+    }
+}
+
+#[cfg(test)]
+mod edges_flow_attr_tests {
+    use super::{MAX_FLOW_ATTRS, append_attr_weights, edges_flow_attrs_schema, flow_attr_k};
+    use arrow::array::{ArrayRef, FixedSizeListArray, Float64Array, RecordBatch};
+    use arrow::datatypes::{DataType, Field};
+    use std::sync::Arc;
+
+    fn batch(k: i32, values: Vec<f64>) -> RecordBatch {
+        let col: ArrayRef = Arc::new(FixedSizeListArray::new(
+            Arc::new(Field::new("item", DataType::Float64, true)),
+            k,
+            Arc::new(Float64Array::from(values)),
+            None,
+        ));
+        RecordBatch::try_from_iter([("attr_weights", col)]).unwrap()
+    }
+
+    fn without_attrs() -> RecordBatch {
+        let col: ArrayRef = Arc::new(Float64Array::from(vec![1.0]));
+        RecordBatch::try_from_iter([("weight", col)]).unwrap()
+    }
+
+    #[test]
+    fn attr_width_is_optional_bounded_and_the_same_in_every_batch() {
+        assert_eq!(flow_attr_k(&[without_attrs()]).unwrap(), None);
+        let b = batch(2, vec![1.0, 2.0]);
+        assert_eq!(flow_attr_k(&[b.clone(), b.clone()]).unwrap(), Some(2));
+        assert!(flow_attr_k(&[b.clone(), batch(3, vec![0.0; 3])]).is_err());
+        assert!(flow_attr_k(&[b, without_attrs()]).is_err());
+        let wide = MAX_FLOW_ATTRS + 1;
+        assert!(flow_attr_k(&[batch(wide as i32, vec![0.0; wide])]).is_err());
+        let col: ArrayRef = Arc::new(Float64Array::from(vec![1.0]));
+        let scalar = RecordBatch::try_from_iter([("attr_weights", col)]).unwrap();
+        assert!(flow_attr_k(&[scalar]).is_err());
+    }
+
+    #[test]
+    fn attr_rows_are_read_in_order_even_from_a_sliced_batch() {
+        let b = batch(2, vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+        let mut out = Vec::new();
+        append_attr_weights(&b, 2, &mut out).unwrap();
+        append_attr_weights(&b.slice(1, 1), 2, &mut out).unwrap();
+        assert_eq!(out, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 3.0, 4.0]);
+    }
+
+    #[test]
+    fn a_bad_attr_weight_is_refused_with_its_position() {
+        for bad in [-1.0, f64::NAN, f64::INFINITY] {
+            let e = append_attr_weights(&batch(2, vec![0.0, 1.0, 2.0, bad]), 2, &mut Vec::new())
+                .unwrap_err();
+            assert!(e.message().contains("row[1].attr_weights[1]"), "{e}");
+        }
+    }
+
+    #[test]
+    fn attrs_schema_only_appends_a_column() {
+        let base = super::edges_flow_schema();
+        let with = edges_flow_attrs_schema(66);
+        assert_eq!(with.fields()[..4], base.fields()[..]);
+        assert_eq!(with.field(4).name(), "attr_flows");
     }
 }
 

@@ -4,6 +4,10 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
+use arrow::array::{Array, FixedSizeListArray, Float64Array};
+use arrow::datatypes::{DataType, Field, Schema};
+use arrow::record_batch::RecordBatch;
+
 use serde_json::{Value, json};
 
 use super::ctx::{Ctx, FIXTURES, ISO_POINTS, MAX_U32, check, check_errors, f0, pct};
@@ -477,7 +481,7 @@ pub fn gate_flight_completeness(ctx: &Ctx) -> GateResult {
         ],
         &[],
     );
-    let dec = ctx.do_exchange(b"edges_flow:car", tbl)?;
+    let dec = ctx.do_exchange(b"edges_flow:car", tbl.clone())?;
     passed &= check(
         "edges_flow: complete:true summary",
         dec.meta
@@ -487,7 +491,53 @@ pub fn gate_flight_completeness(ctx: &Ctx) -> GateResult {
             == Some(true),
         &format!("meta={}", meta_str(&dec.meta)),
     );
+    // attr_weights = [1, 2] next to the default weight 1: on every edge the
+    // attribute flows must be exactly flow and 2 × flow.
+    let dec = ctx.do_exchange(b"edges_flow:car", with_attr_weights(&tbl, &[1.0, 2.0]))?;
+    let mut n_edges = 0usize;
+    let mut n_wrong = 0usize;
+    for (b, i) in rows(&dec) {
+        let attrs = b
+            .column_by_name("attr_flows")
+            .and_then(|c| c.as_any().downcast_ref::<FixedSizeListArray>())
+            .map(|l| l.value(i));
+        let attrs = attrs
+            .as_ref()
+            .and_then(|v| v.as_any().downcast_ref::<Float64Array>())
+            .map(|v| v.values().to_vec());
+        n_edges += 1;
+        let ok = match (col_f64(b, "flow", i), attrs.as_deref()) {
+            (Some(f), Some(&[one, two])) => one == f && two == 2.0 * f,
+            _ => false,
+        };
+        n_wrong += usize::from(!ok);
+    }
+    passed &= check(
+        "edges_flow: attr_flows follow attr_weights",
+        n_edges > 0 && n_wrong == 0,
+        &format!("{n_edges} edges, {n_wrong} wrong"),
+    );
     Ok(passed)
+}
+
+/// `table` plus an `attr_weights` column holding `row` on every line.
+fn with_attr_weights(table: &RecordBatch, row: &[f64]) -> RecordBatch {
+    let item = Arc::new(Field::new("item", DataType::Float64, false));
+    let list = FixedSizeListArray::new(
+        item.clone(),
+        row.len() as i32,
+        Arc::new(Float64Array::from(row.repeat(table.num_rows()))),
+        None,
+    );
+    let mut fields = table.schema().fields().to_vec();
+    fields.push(Arc::new(Field::new(
+        "attr_weights",
+        list.data_type().clone(),
+        false,
+    )));
+    let mut columns = table.columns().to_vec();
+    columns.push(Arc::new(list));
+    RecordBatch::try_new(Arc::new(Schema::new(fields)), columns).expect("table")
 }
 
 pub fn gate_edges_batch(ctx: &Ctx) -> GateResult {

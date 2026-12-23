@@ -15,6 +15,7 @@ published, and `[Unreleased]` below holds everything since 2.0.0.
 - `Dockerfile.tools`, its generator `scripts/gen-dockerfile-tools.sh` and the two CI steps that checked and built it. The shim was deprecated in #573 and kept for one release; build the tools image with `docker build --target tools .`. CI builds one image less.
 
 ### Added
+- Flight `edges_flow`: optional input column `attr_weights` (`FixedSizeList<f64, k>`, k ≤ 128), k further weights per pair accumulated along the same path. The output gains `attr_flows` (`FixedSizeList<f64, k>`) and the summary `attr_weight_in` / `attr_weight_assigned`. It replaces one `group` per origin followed by a client-side Σ flow(origin, edge) × share(origin, attribute): same numbers, one row per edge instead of one per (origin, edge). A request without the column is served as before.
 - `export-edges --nodes <out.parquet>`: the container's node table, `(id i64, lat f64, lon f64)` sorted by id, one row per OSM node id a route, `edges_batch` or `edges_flow` row can carry (every vertex of a per-edge OSM id chain, plus each edge's NBG endpoints), at the position the container itself holds. A consumer locates the router's edges with the graph's own coordinates instead of joining a separately extracted, differently dated OSM node table (where nodes deleted upstream or outside its region come back without a position). An id seen again at another position is counted and the first kept.
 
 ### Fixed

@@ -5004,7 +5004,9 @@ fn run_edges_batch_bench(
     // rides the SAME per-pair fallback, so aggregating tree rows × weight
     // must reproduce the flow table EXACTLY (f64 addition order aside).
     {
-        use butterfly_route::server::flow::compute_edges_flow;
+        use butterfly_route::server::flow::{
+            AttrWeights, compute_edges_flow, compute_edges_flow_attrs,
+        };
         use std::collections::HashMap;
 
         let weights: Vec<f64> = (0..n_pairs).map(|i| 1.0 + (i % 7) as f64 * 0.25).collect();
@@ -5087,6 +5089,69 @@ fn run_edges_batch_bench(
         let rel = (summary.total_weight_assigned - expect_assigned).abs()
             / expect_assigned.abs().max(1.0);
         assert!(rel < 1e-9, "conservation drift: {rel}");
+        // Attribute weights: each column must equal a scalar run with that
+        // column as the weight, and `flow` must not notice the columns.
+        {
+            const K: usize = 5;
+            let one_group = vec![0u32; n_pairs];
+            let attr = |i: usize, a: usize| ((i * 31 + a * 17) % 11) as f64 * 0.125;
+            let values: Vec<f64> = (0..n_pairs)
+                .flat_map(|i| (0..K).map(move |a| attr(i, a)))
+                .collect();
+            let out = compute_edges_flow_attrs(
+                &state,
+                &mode_data,
+                mode,
+                &pairs,
+                &weights,
+                &one_group,
+                &AttrWeights::new(K, values),
+                true,
+            );
+            let mut max_rel = 0.0_f64;
+            for a in 0..=K {
+                let w: Vec<f64> = match a {
+                    0 => weights.clone(),
+                    _ => (0..n_pairs).map(|i| attr(i, a - 1)).collect(),
+                };
+                let (rows, s) =
+                    compute_edges_flow(&state, &mode_data, mode, &pairs, &w, &one_group, true);
+                let want: HashMap<(i64, i64), f64> = rows
+                    .iter()
+                    .map(|r| ((r.osm_from, r.osm_to), r.flow))
+                    .collect();
+                let mut seen = 0usize;
+                for (i, r) in out.rows.iter().enumerate() {
+                    let got = if a == 0 { r.flow } else { out.attrs(i)[a - 1] };
+                    match want.get(&(r.osm_from, r.osm_to)) {
+                        Some(f) => {
+                            seen += 1;
+                            max_rel = max_rel.max((got - f).abs() / f.abs());
+                        }
+                        None => {
+                            assert_eq!(got, 0.0, "column {a}: flow on an edge the scalar run lacks")
+                        }
+                    }
+                }
+                assert_eq!(seen, want.len(), "column {a}: edges missing");
+                let assigned = if a == 0 {
+                    out.summary.total_weight_assigned
+                } else {
+                    out.attr_weight_assigned[a - 1]
+                };
+                assert!(
+                    (assigned - s.total_weight_assigned).abs()
+                        <= 1e-9 * s.total_weight_assigned.abs().max(1.0),
+                    "column {a}: assigned {assigned} vs {}",
+                    s.total_weight_assigned
+                );
+            }
+            assert!(max_rel < 1e-9, "attribute drift vs scalar runs: {max_rel}");
+            println!();
+            println!(
+                "  EDGES_FLOW attr_weights: {K} columns equal {K} scalar runs (max rel {max_rel:.1e})"
+            );
+        }
         println!();
         println!("  EDGES_FLOW (#460): oracle PASSED (mode-specific asserts above)");
         println!(
