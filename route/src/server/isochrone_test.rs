@@ -666,7 +666,7 @@ mod wkb_guard_tests {
 /// Reach model (`geometry.rs::ReachModel`): a PHAST label is the arrival at
 /// the HEAD of the directed edge; an original CCH arc `e→f` weighs
 /// `w(f) + turn(e,f)`; so `f` is entered at `label(e) + w_arc − w(f)`.
-mod depart_frontier_tests {
+pub(crate) mod depart_frontier_tests {
     use std::borrow::Cow;
 
     use crate::formats::{
@@ -710,7 +710,7 @@ mod depart_frontier_tests {
     const RANK_TO_FILTERED: [u32; 6] = [1, 5, 4, 2, 3, 0];
     const FILTERED_TO_ORIGINAL: [u32; 6] = [2, 0, 5, 1, 4, 3];
 
-    pub(super) fn rank_of(orig: u32) -> u32 {
+    pub(crate) fn rank_of(orig: u32) -> u32 {
         (0..6u32)
             .find(|&r| FILTERED_TO_ORIGINAL[RANK_TO_FILTERED[r as usize] as usize] == orig)
             .expect("every original id has a rank")
@@ -736,7 +736,7 @@ mod depart_frontier_tests {
     /// builders from a `CchTopo` + `CchWeights`, so the test exercises the
     /// same rank-indexed UP / forward-DOWN adjacency `depart_frontier` scans
     /// in serve.
-    pub(super) fn fixture() -> ModeData {
+    pub(crate) fn fixture() -> ModeData {
         let mut up_edges = Vec::new();
         let mut down_edges = Vec::new();
         for &(a, b, w) in &ARCS {

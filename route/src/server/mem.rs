@@ -295,6 +295,14 @@ pub const REST_TABLE_BYTES_PER_CELL: u64 = 64;
 /// Peak unreclaimable bytes per CCH edge of one recustomization (#661).
 pub const RECUSTOMIZE_BYTES_PER_EDGE: u64 = 64;
 
+/// Accumulator rows (k f64 each) one `edges_flow` pair can open: distinct
+/// arcs and edges per pair, measured on country-wide random pairs (340).
+pub const FLOW_ATTR_ROWS_PER_PAIR: u64 = 400;
+
+/// Accumulator rows one worker holds while a window of batches waits to be
+/// folded (measured on Belgium: 282 k).
+pub const FLOW_ATTR_ROWS_PER_LANE: u64 = 320_000;
+
 impl Need {
     /// A many-to-many matrix: two u32 channels + a mask byte per cell
     /// (however sparse the output) plus one bucket lane per worker.
@@ -371,6 +379,18 @@ impl Need {
             lane: scratch_bytes(Scratch::Tree, n_nodes),
             lanes,
         }
+    }
+
+    /// The `k` extra weights of an `edges_flow` exchange, k f64 per row:
+    /// the request itself (as received and decoded), the network-wide
+    /// accumulator (never more rows than the graph has nodes, however many
+    /// pairs) and, per worker, the batch accumulators of one fold window.
+    pub fn with_flow_attrs(mut self, n_pairs: usize, k: usize, n_nodes: usize) -> Need {
+        let row = k as u64 * 8;
+        let touched = n_pairs as u64 * FLOW_ATTR_ROWS_PER_PAIR;
+        self.fixed += row * (2 * n_pairs as u64 + touched.min(n_nodes as u64));
+        self.lane += row * (touched / self.lanes.max(1) as u64).min(FLOW_ATTR_ROWS_PER_LANE);
+        self
     }
 
     /// An avoid/exclude recustomization over `n_cch_edges` CCH edges (up +
@@ -895,6 +915,38 @@ mod tests {
             Some(64 << 30)
         );
         assert_eq!(smallest_limit([None, None]), None);
+    }
+
+    /// Peaks measured on Belgium car with k = 66 (random country-wide
+    /// pairs, the worst case): the reservation covers each of them, and
+    /// stops growing once the network is covered.
+    #[test]
+    fn flow_attrs_cover_the_measured_peaks() {
+        let n_nodes = 5_000_000;
+        let extra = |pairs: usize, threads: usize| {
+            let bare = Need::edges(pairs, threads, n_nodes);
+            bare.with_flow_attrs(pairs, 66, n_nodes).bytes(threads) - bare.bytes(threads)
+        };
+        for (pairs, threads, peak_mb) in [
+            (5_000, 32, 1_810),
+            (50_000, 8, 2_940),
+            (50_000, 32, 6_510),
+            (200_000, 32, 5_970),
+        ] {
+            let mb = extra(pairs, threads) / 1_000_000;
+            assert!(mb >= peak_mb, "{pairs} pairs, {threads} threads: {mb} MB");
+            assert!(
+                mb < 2 * peak_mb,
+                "{pairs} pairs, {threads} threads: {mb} MB"
+            );
+        }
+        let request = |pairs: u64| 2 * pairs * 66 * 8;
+        assert_eq!(
+            extra(500_000, 32) - request(500_000),
+            extra(100_000, 32) - request(100_000)
+        );
+        let bare = Need::edges(1000, 8, n_nodes);
+        assert_eq!(bare.with_flow_attrs(1000, 0, n_nodes), bare);
     }
 
     #[test]

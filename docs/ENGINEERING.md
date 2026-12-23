@@ -130,7 +130,9 @@ Flight gRPC, ticket `action:profile:params_json`. `DoGet`: `matrix`,
 `route_batch`, `isochrone`, `transit_bulk`, `edges_batch` (unnested per-edge
 output keyed by OSM node ids, for flow analytics). `DoExchange`: `catchment`,
 `edges_flow` — both take an input table. Call the engine from code over Flight;
-REST is for humans and single queries.
+REST is for humans and single queries. `edges_flow` takes `weight`, `group` and
+an optional `attr_weights` (`FixedSizeList<f64, k>`): k more weights on the same
+path, returned per edge as `attr_flows`.
 
 Both matrix surfaces report the plan the shape-aware router (#526/#527)
 actually ran — `bucket`, `phast_fwd`, `phast_rev`, or `mixed` when a tiled
