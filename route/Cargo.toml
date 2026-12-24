@@ -136,7 +136,7 @@ tonic = { version = "0.14", features = ["transport"] }
 prost = "0.14"
 
 # Base64 encoding for WKB in JSON responses
-base64 = "0.22.1"
+base64 = "0.23.1"
 
 # Prometheus metrics
 axum-prometheus = "0.11"
