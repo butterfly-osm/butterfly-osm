@@ -83,7 +83,7 @@ quick-xml = "0.41"
 # Coordinate reprojection for NeTEx-EPIP (STIB publishes in Lambert-93
 # EPSG:2154; butterfly uses WGS84 throughout). proj4rs is pure Rust,
 # no system PROJ dependency.
-proj4rs = "0.1"
+proj4rs = "0.3"
 
 # Parallelization
 rayon = "1.11"
