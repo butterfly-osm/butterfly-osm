@@ -180,7 +180,7 @@ toml = "1.1"
 # uses the bundled C source so no system dep. Level-3 chosen as the
 # fast-decompress sweet spot — boot-time decompression is single-
 # digit ms per section on Belgium.
-zstd = "0.13"
+zstd = "0.14"
 
 [lints]
 workspace = true
