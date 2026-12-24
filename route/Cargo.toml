@@ -103,7 +103,7 @@ utoipa = { version = "6.0", features = ["axum_extras"] }
 # don't want at build time (and which sandboxed builds cannot satisfy).
 utoipa-swagger-ui = { version = "10.0.2", features = ["axum", "vendored"] }
 tower = { version = "0.5.3", features = ["limit"] }
-tower-http = { version = "0.6.8", features = ["cors", "trace", "timeout", "catch-panic", "compression-gzip", "compression-br"] }
+tower-http = { version = "0.7.1", features = ["cors", "trace", "timeout", "catch-panic", "compression-gzip", "compression-br"] }
 
 # Spatial indexing & geometry
 rstar = "0.14"
